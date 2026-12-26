@@ -3,6 +3,8 @@ export class Sound {
   ctx?: AudioContext
   motor?: GainNode
   noise?: GainNode
+  brakeTone?: OscillatorNode
+  brakeGain?: GainNode
   tones: OscillatorNode[] = []
   last = 0
   start() {
@@ -30,12 +32,23 @@ export class Sound {
       data = buffer.getChannelData(0)
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
     const noise = a.createBufferSource(),
+      noiseFilter = a.createBiquadFilter(),
       vol = (this.noise = a.createGain())
+    noiseFilter.type = 'bandpass'
+    noiseFilter.frequency.value = 900
+    noiseFilter.Q.value = 0.7
     noise.loop = true
     noise.buffer = buffer
     vol.gain.value = 0
-    noise.connect(vol).connect(a.destination)
+    noise.connect(noiseFilter).connect(vol).connect(a.destination)
     noise.start()
+    const bOsc = (this.brakeTone = a.createOscillator()),
+      bGain = (this.brakeGain = a.createGain())
+    bOsc.type = 'sine'
+    bOsc.frequency.value = 145
+    bGain.gain.value = 0
+    bOsc.connect(bGain).connect(a.destination)
+    bOsc.start()
   }
   update(p: MotorcyclePhysics, vol: number, rain: number, gas: boolean) {
     if (!this.ctx) return
@@ -48,12 +61,19 @@ export class Sound {
         0.05,
       ),
     )
-    this.motor!.gain.setTargetAtTime(!p.fallen ? vol * (gas ? 0.22 : 0.103) : 0, t, 0.073)
+    const activeGas = gas && !p.braking
+    this.motor!.gain.setTargetAtTime(!p.fallen && p.powered ? vol * (activeGas ? 0.22 : 0.103) : 0, t, 0.073)
+    const skid = p.speed > 14 && p.slip > 0.35 ? (p.slip - 0.35) * 0.045 : 0
     this.noise!.gain.setTargetAtTime(
-      vol * (rain * 0.034 + p.speed * 0.00012 + p.slip * 0.063 + p.impact * 0.155),
+      vol * (rain * 0.034 + p.speed * 0.0001 + skid + p.impact * 0.14),
       t,
-      0.04,
+      0.06,
     )
+    if (this.brakeGain && this.brakeTone) {
+      const pad = !p.fallen && p.braking && p.speed > 2 ? Math.min(1, p.speed / 35) * 0.028 * vol : 0
+      this.brakeTone.frequency.setTargetAtTime(115 + Math.min(90, p.speed * 1.1), t, 0.08)
+      this.brakeGain.gain.setTargetAtTime(pad, t, 0.06)
+    }
     if (p.impact > this.last + 0.15) {
       const o = this.ctx.createOscillator(),
         g = this.ctx.createGain()

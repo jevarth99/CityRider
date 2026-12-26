@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "artDirection": "Stylized Open-World 3D",
+  "preferredFormat": "glb",
+  "recommendedSources": ["Quaternius (CC0)", "Mixamo", "Poly Haven (CC0)", "Sketchfab (CC0 / CC-BY commercial)"],
+  "budgets": {
+    "characters": { "maxTriangles": 25000, "maxTextureSize": 1024, "rigged": true },
+    "vehicles": { "maxTriangles": 45000, "maxTextureSize": 1024, "rigged": false },
+    "animals": { "maxTriangles": 18000, "maxTextureSize": 512, "rigged": true },
+    "buildings": { "maxTriangles": 15000, "maxTextureSize": 1024, "rigged": false }
+  },
+  "missingAssets": [
+    { "id": "rider_male", "path": "/assets/characters/male/rider_male.glb", "animations": ["idle", "ride", "walk", "run", "mount", "dismount", "fall"] },
+    { "id": "rider_female", "path": "/assets/characters/female/rider_female.glb", "animations": ["idle", "ride", "walk", "run", "mount", "dismount", "fall"] },
+    { "id": "npc_office", "path": "/assets/characters/male/office_worker.glb", "animations": ["idle", "walk", "sit", "talk", "carry"] },
+    { "id": "npc_doctor", "path": "/assets/characters/doctors/doctor.glb", "animations": ["idle", "walk", "talk", "work"] },
+    { "id": "npc_police", "path": "/assets/characters/police/police_officer.glb", "animations": ["idle", "walk", "run", "talk"] },
+    { "id": "npc_worker", "path": "/assets/characters/workers/construction_worker.glb", "animations": ["idle", "walk", "work", "carry"] },
+    { "id": "npc_student", "path": "/assets/characters/students/student.glb", "animations": ["idle", "walk", "run", "sit", "talk"] },
+    { "id": "car_sedan", "path": "/assets/vehicles/cars/sedan.glb", "animations": [] },
+    { "id": "car_hatchback", "path": "/assets/vehicles/cars/hatchback.glb", "animations": [] },
+    { "id": "car_suv", "path": "/assets/vehicles/cars/suv.glb", "animations": [] },
+    { "id": "vehicle_bus", "path": "/assets/vehicles/buses/city_bus.glb", "animations": [] },
+    { "id": "vehicle_van", "path": "/assets/vehicles/trucks/delivery_van.glb", "animations": [] },
+    { "id": "animal_dog", "path": "/assets/animals/dogs/street_dog.glb", "animations": ["idle", "walk", "run", "sit", "sleep"] },
+    { "id": "animal_cat", "path": "/assets/animals/cats/street_cat.glb", "animations": ["idle", "walk", "run", "sit", "sleep"] },
+    { "id": "animal_bird", "path": "/assets/animals/birds/pigeon.glb", "animations": ["fly", "land", "perch"] }
+  ]
+}

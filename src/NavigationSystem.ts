@@ -221,9 +221,22 @@ export function nearest(p: Point, global = false) {
     distance = Math.sqrt(d)
   return { distance, edge, x, z, y: h, road: distance < edge.width, near: f < 0.5 ? edge.a : edge.b }
 }
-export function surface(x: number, z: number) {
+export type SurfaceKind = 'asphalt' | 'footpath' | 'offroad'
+export function surfaceInfo(x: number, z: number): { y: number; kind: SurfaceKind } {
   const r = nearest({ x, z })
-  return r.distance < r.edge.width + 0.4 ? r.y : ground(x, z)
+  if (r.distance < r.edge.width) return { y: r.y, kind: 'asphalt' }
+  const urban = (x > 655 * S && z > 225 * S && z < 483 * S) || (x < 300 * S && z > 184 * S && z < 320 * S)
+  if (!r.edge.bridge && urban && r.distance < r.edge.width + 2.55) {
+    const curb = lerp(r.y, r.y + 0.09, clamp((r.distance - r.edge.width) / 0.28))
+    return { y: curb, kind: 'footpath' }
+  }
+  if (!r.edge.bridge && r.distance < r.edge.width + 1.2) {
+    return { y: lerp(r.y, ground(x, z), clamp((r.distance - r.edge.width) / 1.2)), kind: 'offroad' }
+  }
+  return { y: ground(x, z), kind: 'offroad' }
+}
+export function surface(x: number, z: number) {
+  return surfaceInfo(x, z).y
 }
 export const cache = new Map<number, { next: Int32Array; cost: Float64Array }>()
 export function route(p: Point, to: Node) {
@@ -294,3 +307,28 @@ export const start = pt(945, 416)
 export const signals = nodes.filter((n) => n.edges.length >= 4 && n.x > 680 * S && n.z > 265 * S)
 export const isRed = (node: Node, t: number, vertical: boolean) =>
   (t + (node.id % 9)) % 20 < 10 !== vertical
+
+export const jobStops=places.slice()
+export const home = { name: 'Rider Home', id: places.length, food: false, node: at(911, 257) }
+places.push(home)
+export const nearbyHome = (p: Point) => dist(p, home.node) < 14
+export const nearbyFood = (p: Point) => jobStops.find((v) => v.food && dist(p, v.node) < 13)
+export const pumps: Array<{id:number;forecourt:Point}>=[]
+export function registerPump(forecourt:Point,road:Point){
+  if(pumps.some(v=>dist(v.forecourt,forecourt)<1))return
+  const id=places.length
+  places.push({name:'Petrol · '+(pumps.length+1),id,food:false,node:nearest(road,true).near})
+  pumps.push({id,forecourt})
+}
+export const nearbyPump=(p:Point)=>pumps.find(v=>dist(p,v.forecourt)<13||dist(p,places[v.id].node)<10)
+export const closestPump=(p:Point)=>pumps.slice().sort((a,b)=>dist(p,places[a.id].node)-dist(p,places[b.id].node))[0]
+export function curbPoint(n: Node): Point {
+  const e = n.edges[0]
+  if (!e) return n
+  const other = e.a === n ? e.b : e.a,
+    len = dist(n, other) || 1,
+    nx = -(other.z - n.z) / len,
+    nz = (other.x - n.x) / len,
+    offset = Math.max(2.2, e.width - 0.7)
+  return { x: n.x + nx * offset, z: n.z + nz * offset }
+}

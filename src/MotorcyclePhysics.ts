@@ -1,23 +1,22 @@
 import { clamp, lerp, Point, dist, ground } from './TerrainSystem'
-import { nearest, start, surface } from './NavigationSystem'
+import { nearest, start, surface, surfaceInfo } from './NavigationSystem'
 export const bikes = [
   {
     name: 'Aero 155',
-    style: 'Sport',
+    style: 'Commuter',
     mass: 142,
-    top: 142,
-    hp: 19,
+    top: 90,
+    hp: 27,
     base: 1.33,
     brake: 9.4,
     grip: 1.02,
     rpm: 11000,
-    price: 0,
-    level: 1,
+    price: 0, tank: 10, kmpl: 32, service: 5, acceleration: 6.2,
     cyl: 1,
   },
   {
     name: 'Torque 390',
-    style: 'Naked',
+    style: 'Premium street',
     mass: 168,
     top: 174,
     hp: 44,
@@ -25,13 +24,12 @@ export const bikes = [
     brake: 10.2,
     grip: 1.07,
     rpm: 10300,
-    price: 180,
-    level: 2,
+    price: 35000, tank: 13, kmpl: 20, service: 15, acceleration: 8,
     cyl: 1,
   },
   {
     name: 'Heritage 350',
-    style: 'Cruiser',
+    style: 'Street',
     mass: 196,
     top: 126,
     hp: 22,
@@ -39,8 +37,7 @@ export const bikes = [
     brake: 8.4,
     grip: 0.96,
     rpm: 6900,
-    price: 245,
-    level: 2,
+    price: 15000, tank: 12, kmpl: 25, service: 10, acceleration: 6,
     cyl: 1,
   },
   {
@@ -53,8 +50,7 @@ export const bikes = [
     brake: 10.1,
     grip: 1.04,
     rpm: 9500,
-    price: 460,
-    level: 3,
+    price: 55000, tank: 20, kmpl: 18, service: 25, acceleration: 10,
     cyl: 2,
   },
   {
@@ -67,8 +63,7 @@ export const bikes = [
     brake: 11.7,
     grip: 1.21,
     rpm: 13700,
-    price: 820,
-    level: 4,
+    price: 100000, tank: 17, kmpl: 13, service: 40, acceleration: 11,
     cyl: 4,
   },
 ]
@@ -98,7 +93,13 @@ export class MotorcyclePhysics {
   fallTime = 0
   index = 0
   upgrade = 0
+  brakes=0
+  tyres=0
+  suspension=0
+  wear = { engine: 1, tyres: 1, brakes: 1, suspension: 1 }
   steering = 1
+  powered=true
+  fatigue=1
   braking = false
   loaded = false
   distance = 0
@@ -112,14 +113,36 @@ export class MotorcyclePhysics {
   get speed() {
     return Math.abs(this.v) * 3.6
   }
-  recover() {
+  recover(obstacles?: CollisionSystem) {
     const a = nearest(this, true),
       e = a.edge,
       theta = Math.atan2(e.b.x - e.a.x, e.a.z - e.b.z)
     this.yaw = theta + (Math.cos(theta - this.yaw) < 0 ? Math.PI : 0)
-    this.x = a.x - 2.3 * Math.cos(this.yaw)
-    this.z = a.z - 2.3 * Math.sin(this.yaw)
-    this.y = a.y
+    const nx = Math.cos(this.yaw),
+      nz = Math.sin(this.yaw)
+    let rx = a.x,
+      rz = a.z,
+      ry = a.y,
+      found = false
+    for (const off of [0, -2.0, 2.0, -3.2, 3.2]) {
+      const cx = a.x + nx * off,
+        cz = a.z + nz * off
+      if (!e.bridge && ground(cx, cz) < 0.2) continue
+      if (obstacles?.hasHit(cx, cz, 1.05)) continue
+      rx = cx
+      rz = cz
+      ry = surface(cx, cz)
+      found = true
+      break
+    }
+    if (!found && !e.bridge && ground(rx, rz) < 0.2) {
+      rx = start.x - 3
+      rz = start.z
+      ry = surface(rx, rz)
+    }
+    this.x = rx
+    this.z = rz
+    this.y = ry
     this.fallen = false
     this.v =
       this.lean =
@@ -142,7 +165,7 @@ export class MotorcyclePhysics {
       this.fallTime = 0
       this.rollRate = this.lean < 0 ? -3 : 3
     }
-    this.v = -Math.sign(this.v) * Math.min(1.8, speed * 0.18)
+    this.v = speed > 1.4 ? -Math.sign(this.v) * Math.min(1.8, speed * 0.18) : 0
     return speed > 1.4
   }
   step(dt: number, i: Controls, wet = 0) {
@@ -161,11 +184,19 @@ export class MotorcyclePhysics {
       cs = Math.cos(this.yaw),
       r = nearest(this),
       off = !r.road
+    const fx = this.x + sn * c.base * 0.5,
+      fz = this.z - cs * c.base * 0.5,
+      rx = this.x - sn * c.base * 0.5,
+      rz = this.z + cs * c.base * 0.5
+    const fSurf = surfaceInfo(fx, fz),
+      rSurf = surfaceInfo(rx, rz),
+      a = fSurf.y,
+      b = rSurf.y,
+      onPath = fSurf.kind === 'footpath' || rSurf.kind === 'footpath'
     const mass = c.mass + 76 + (this.loaded ? 64 : 0),
-      grip = c.grip * (1 - 0.39 * wet) * (off ? (this.index === 3 ? 0.84 : 0.62) : 1),
+      surfGrip = !off ? 1 : onPath ? 0.92 : this.index === 3 ? 0.84 : 0.62,
+      grip = c.grip * (0.8 + 0.2 * this.wear.tyres) * (1+this.tyres*.045) * (1 - (0.39-this.tyres*.045) * wet) * (1+Math.abs(this.slope)*this.suspension*.18) * surfGrip,
       g = 9.81 * grip
-    const a = surface(this.x + sn * c.base * 0.5, this.z - cs * c.base * 0.5),
-      b = surface(this.x - sn * c.base * 0.5, this.z + cs * c.base * 0.5)
     this.slope = lerp(this.slope, clamp(Math.atan2(a - b, c.base), -0.42, 0.42), dt * 11)
     this.y = (a + b) * 0.5
     const vmax = (c.top / 3.6) * (1 + this.upgrade * 0.02),
@@ -182,37 +213,45 @@ export class MotorcyclePhysics {
     }
     const clutch = clamp(s / 4),
       norm = s / vmax / ratios[this.gear - 1],
-      gas = i.gas && !i.brake && !this.shift
+      braking = i.brake || i.rear,
+      gas = this.powered && i.gas && !braking && !this.shift
     this.rpm = lerp(
       this.rpm,
       clamp(Math.max(norm, gas ? 0.39 * (1 - clutch) : 0), 0.14, 1) * c.rpm,
       dt * 15,
     )
-    const power = c.hp * 635 * (1 + 0.095 * this.upgrade) * (1 - this.damage * 0.29)
+    if(!this.powered)this.rpm=0
+    const power = c.hp * 635 * (0.78 + 0.22 * this.wear.engine) * (1 + 0.095 * this.upgrade) * (1 - this.damage * 0.29) * this.fatigue
     const thrust = Math.min(
-      g * 0.92,
+      g * 0.92, c.acceleration*(1+this.upgrade*.08) * this.fatigue,
       (power / Math.max(9, s) / mass) * (0.77 + 0.23 * Math.sin(norm * 2.32)) * (0.68 + 0.32 * clutch),
     )
-    this.braking = i.brake || i.rear
+    this.braking = braking
     const load = clamp(0.49 - this.ax * 0.043, 0.28, 0.81)
     const brake =
-      Math.min(c.brake, g) * ((i.brake ? 0.9 * load + 0.21 : 0) + (i.rear ? 0.97 * (1 - load) : 0))
+      Math.min(c.brake*(0.78+0.22*this.wear.brakes)*(1+this.brakes*.08), g*(.90+this.brakes*.032)) * ((i.brake ? 0.9 * load + 0.21 : 0) + (i.rear ? 0.97 * (1 - load) : 0))
+    const curbHit = fSurf.kind === 'footpath' && rSurf.kind === 'asphalt' ? Math.max(0, a - b) : 0
     const resistance =
       brake +
       0.115 +
       ((power / mass) * s * s) / Math.pow(vmax, 3) +
       (gas ? 0 : 0.042 * s + 0.28) +
-      (off ? s * 0.21 + 0.68 : 0)
+      (onPath ? s * 0.03 + 0.16 + curbHit * 18 : off ? s * 0.21 + 0.68 : 0)
     let v = this.v + (gas ? thrust * dt : 0) - Math.sin(this.slope) * 9.81 * dt
     v = Math.sign(v) * Math.max(0, Math.abs(v) - dt * resistance)
-    this.pushTime = i.brake && s < 0.14 ? this.pushTime + dt : 0
-    if (i.push && !i.gas && s < 1.6) v = lerp(this.v, -1.25, dt * 4)
-    if (s < 0.13 && !gas && !i.push) v = 0
+    this.pushTime = i.brake && this.v <= 0.2 ? this.pushTime + dt : 0
+    const reversing = (i.push || (i.brake && this.pushTime > 0.16 && this.v <= 0.2)) && !i.gas && !i.rear
+    if (reversing && s < 1.35) v = lerp(this.v, -1.25, dt * 5)
+    else if (!reversing && v < 0) v = lerp(v, 0, dt * 10)
+    if (s < 0.13 && !gas && !reversing) v = 0
+    if(!this.powered&&i.gas&&!braking&&s<1.25)v=lerp(this.v,1.2,dt*3)
     this.ax = lerp(this.ax, clamp((v - this.v) / dt, -12, 11), dt * 9)
     this.v = v
     const front = clamp(-this.ax * 0.006, -0.026, 0.06),
       back = clamp(this.ax * 0.004, -0.016, 0.04)
-    const bump = off ? Math.sin(this.distance * 3) * Math.min(1, s * 0.15) * 0.015 : 0
+    const bump =
+      (onPath ? curbHit * 0.25 : off ? Math.sin(this.distance * 3) * Math.min(1, s * 0.15) * 0.015 : 0) /
+      (1 + this.suspension * 0.35)
     this.fork = lerp(this.fork, front + bump, dt * 15)
     this.shock = lerp(this.shock, back - bump, dt * 11)
     this.pitch = this.slope + Math.atan2(this.shock - this.fork, c.base)
@@ -221,15 +260,15 @@ export class MotorcyclePhysics {
       clamp(i.turn * this.steering, -1.2, 1.2) * Math.min(9.4, (Math.tan(0.53) * s * s) / c.base)
     const target = Math.atan2(desired, 9.81)
     const response = 9.7 * Math.sqrt(220 / mass)
-    this.rollRate += ((target - this.lean) * response ** 2 - this.rollRate * 1.65 * response) * dt
+    this.rollRate += ((target - this.lean) * response ** 2 - this.rollRate * (1.65 + this.suspension*.09) * response) * dt
     this.lean += this.rollRate * dt
     const requested = Math.tan(this.lean) * 9.81
     this.slip = lerp(
       this.slip,
-      clamp((Math.abs(requested) - capacity) / 3 + (i.rear ? s * 0.021 : 0)),
+      clamp((Math.abs(requested) - capacity) / 3 + (i.rear && s > 4 ? (s - 4) * 0.014 : 0)),
       dt * 6,
     )
-    this.wobble = Math.sin(this.distance * 0.72) * this.slip * 0.041
+    this.wobble = Math.sin(this.distance * 0.72) * this.slip * 0.041 / (1+this.suspension*.4) * (1.25 - 0.25 * this.wear.suspension)
     const turn = lerp(
       i.turn * 0.52,
       Math.atan2(clamp(requested, -capacity, capacity) * c.base, Math.max(0.1, s * s)),
@@ -268,6 +307,17 @@ export class CollisionSystem {
     const k = Math.floor(x / 32) * 1000 + Math.floor(z / 32)
     if (!this.cells.has(k)) this.cells.set(k, [])
     this.cells.get(k)!.push({ x, z, radius })
+  }
+  hasHit(x: number, z: number, radius = 1) {
+    const k = Math.floor(x / 32) * 1000 + Math.floor(z / 32)
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++) {
+        const list = this.cells.get(k + i * 1000 + j)
+        if (list)
+          for (const o of list)
+            if (Math.hypot(o.x - x, o.z - z) < o.radius + radius) return true
+      }
+    return false
   }
   check(p: MotorcyclePhysics, traffic: Solid[]) {
     if (p.fallen) return false

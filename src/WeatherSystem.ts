@@ -94,16 +94,29 @@ export class WeatherSystem {
       fragmentShader: fragment,
     }),
   )
-  lamps = Array.from({ length: 4 }, () => new T.PointLight(0xffdb9d, 0, 22, 1.52))
+  lamps = Array.from({ length: 6 }, () => new T.PointLight(0xffdb9d, 0, 28, 1.4))
   rain = new T.LineSegments(
     new T.BufferGeometry(),
     new T.LineBasicMaterial({ color: 0xc2e4ff, transparent: true, opacity: 0.53, depthWrite: false }),
   )
   streaks = new Float32Array(1600 * 6)
-  particles = new Float32Array(150 * 3)
+  particles = new Float32Array(90 * 3)
   smoke = new T.Points(
     new T.BufferGeometry(),
-    new T.PointsMaterial({ color: 0xcfccd1, size: 0.12, transparent: true, opacity: 0.6 }),
+    new T.PointsMaterial({
+      color: 0xd8dce0,
+      size: 0.065,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+      map: tex(32, 32, (c) => {
+        const g = c.createRadialGradient(16, 16, 1, 16, 16, 15)
+        g.addColorStop(0, 'rgba(255,255,255,0.9)')
+        g.addColorStop(1, 'rgba(255,255,255,0)')
+        c.fillStyle = g
+        c.fillRect(0, 0, 32, 32)
+      }),
+    }),
   )
   wet = 0
   grip = 1
@@ -166,9 +179,9 @@ export class WeatherSystem {
     this.ambient.groundColor.set(0x76685f)
     this.ambient.intensity = 0.28 + day * 1.63 + cloud * 0.32 + this.flash * 2
     this.scene.environmentIntensity = 0.12 + day * 0.78
-    this.city.lamp.emissive.set(0xffdb9a).multiplyScalar((1 - day) * 2)
-    this.city.lit.emissive.set(0xffcd84).multiplyScalar((1 - day) * 0.75)
-    this.city.windows.emissive.set(0xffdfa3).multiplyScalar((1 - day) * 1.52)
+    this.city.lamp.emissive.set(0xffdb9a).multiplyScalar((1 - day) * 2.8)
+    this.city.lit.emissive.set(0xffcd84).multiplyScalar((1 - day) * 0.95)
+    this.city.windows.emissive.set(0xffdfa3).multiplyScalar((1 - day) * 1.85)
     for (const m of [this.city.asphalt]) {
       m.roughness = lerp(0.89, 0.12, rain)
       m.metalness = rain * 0.44
@@ -198,21 +211,25 @@ export class WeatherSystem {
       this.rain.geometry.setDrawRange(0, Math.floor(1600 * rain) * 2)
       this.rain.geometry.attributes.position.needsUpdate = true
     }
-    const amount = clamp(p.slip + rain * Math.min(1, p.speed / 65) + p.damage * 0.58)
-    this.smoke.visible = amount > 0.04
+    const skid = p.slip > 0.35 ? (p.slip - 0.35) * 1.2 : 0,
+      spray = rain > 0.25 && p.speed > 20 ? rain * Math.min(1, (p.speed - 20) / 55) : 0,
+      dmg = p.damage > 0.65 && p.powered ? (p.damage - 0.65) * 0.8 : 0,
+      amount = clamp(skid + spray + dmg)
+    this.smoke.visible = amount > 0.12 && !p.fallen
     if (this.smoke.visible) {
       const a = this.particles,
         s = Math.sin(p.yaw),
-        c = Math.cos(p.yaw)
-      for (let j = 0; j < 150 * amount; j++) {
-        const age = (j * 0.618 + t * 1.35) % 1,
-          x = (j % 2 ? 1 : -1) * (0.8 + age * Math.random() * 0.4),
-          z = p.damage > 0.5 && j % 3 === 0 ? -1.6 : 1.55 + age * Math.min(6, p.v * 0.34)
+        c = Math.cos(p.yaw),
+        count = Math.floor(90 * amount)
+      for (let j = 0; j < count; j++) {
+        const age = (j * 0.618 + t * 1.6) % 1,
+          x = (j % 2 ? 0.11 : -0.11) * (1 + age * 1.4),
+          z = 1.15 + age * Math.min(3.5, Math.abs(p.v) * 0.22)
         a[3 * j] = p.x + x * c - z * s
-        a[3 * j + 1] = p.y + 0.14 + age * Math.random() * (p.damage > 0.5 ? 2 : 0.64)
+        a[3 * j + 1] = p.y + 0.08 + age * 0.28
         a[3 * j + 2] = p.z + x * s + z * c
       }
-      this.smoke.geometry.setDrawRange(0, Math.floor(150 * amount))
+      this.smoke.geometry.setDrawRange(0, count)
       this.smoke.geometry.attributes.position.needsUpdate = true
     }
   }

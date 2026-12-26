@@ -1,7 +1,10 @@
+import type {Tuning} from './Workshop'
 import * as T from 'three'
 import { mat, ball, tube, piece, path, tex, label } from './geometry'
 import { MotorcyclePhysics, bikes, paint } from './MotorcyclePhysics'
 import { clamp, lerp } from './TerrainSystem'
+import { surface } from './NavigationSystem'
+import { assets } from './AssetManager'
 const tire = mat(0x111418),
   dark = mat(0x202633, 0.37, 0.36),
   steel = mat(0x98a2ae, 0.8, 0.25),
@@ -30,7 +33,16 @@ export class RiderAnimation {
   torso = new T.Group()
   helmet = new T.Group()
   pack = new T.Group()
+  chestMesh!: T.Mesh
+  waistMesh!: T.Mesh
+  hipMesh!: T.Mesh
+  ponytail!: T.Mesh
   jacket = mat(0x1b202a)
+  helmetMat = mat(0x202633, 0.37, 0.36)
+  pantsMat = mat(0x263449)
+  gloveMat = mat(0x161d28)
+  bootMat = mat(0x161d28)
+  shoulders: T.Mesh[] = []
   arms: { upper: T.Mesh; lower: T.Mesh; hand: T.Mesh; s: number }[] = []
   constructor(public passenger = false) {
     const r = this.root,
@@ -40,27 +52,36 @@ export class RiderAnimation {
     r.add(t)
     t.add(h, this.pack)
     h.position.set(0, 0.731, -0.056)
-    piece(t, j, 0, 0.32, 0, 0.236, 0.344, 0.153, ball)
-    piece(t, denim, 0, 0.045, 0.014, 0.194, 0.122, 0.144, ball)
-    piece(t, leather, 0, 0.56, -0.03, 0.112, 0.147, 0.097, tube)
-    piece(h, dark, 0, 0, 0, 0.164, 0.18, 0.192, ball)
+    this.chestMesh = piece(t, j, 0, 0.32, 0, 0.236, 0.344, 0.153, ball)
+    this.waistMesh = piece(t, j, 0, 0.14, 0.005, 0.19, 0.14, 0.135, ball)
+    this.hipMesh = piece(t, this.pantsMat, 0, 0.045, 0.014, 0.194, 0.122, 0.144, ball)
+    piece(t, leather, 0, 0.56, -0.03, 0.105, 0.147, 0.095, tube)
+    piece(h, this.helmetMat, 0, 0, 0, 0.164, 0.18, 0.192, ball)
     piece(h, visor, 0, 0.009, -0.066, 0.166, 0.103, 0.158, ball)
     piece(h, leather, 0, -0.086, -0.072, 0.154, 0.068, 0.157, ball)
     piece(h, white, 0, 0.08, 0.109, 0.022, 0.097, 0.056, ball)
+    // Subtle facial structure visible behind visor
+    const face = mat(0xb4744e)
+    piece(h, face, 0, -0.01, -0.09, 0.095, 0.09, 0.08, ball)
+    for (const s of [-1, 1]) piece(h, dark, s * 0.032, 0.01, -0.135, 0.016, 0.014, 0.01, ball)
+    piece(h, face, 0, -0.012, -0.138, 0.016, 0.028, 0.018, ball)
+    this.ponytail = piece(h, leather, 0, -0.02, 0.21, 0.048, 0.14, 0.058, ball)
+    this.ponytail.rotation.x = 0.45
+    this.ponytail.visible = false
     for (const s of [-1, 1]) {
       piece(h, steel, s * 0.164, 0, 0, 0.012, 0.035, 0.034, ball)
       const hip = vec(s * 0.126, 0.05, 0),
         knee = vec(s * 0.213, -0.163, passenger ? -0.22 : -0.318),
         shoe = vec(s * 0.2, -0.447, 0.03)
-      const thigh = link(r, denim, hip, knee, 0.105),
-        shin = link(r, denim, knee, shoe, 0.082)
-      const foot = piece(r, leather, shoe.x, shoe.y, 0, 0.083, 0.079, 0.158, ball)
+      const thigh = link(r, this.pantsMat, hip, knee, 0.105),
+        shin = link(r, this.pantsMat, knee, shoe, 0.082)
+      const foot = piece(r, this.bootMat, shoe.x, shoe.y, 0, 0.083, 0.079, 0.158, ball)
       const heel = piece(r, sole, shoe.x, shoe.y - 0.051, -0.019, 0.142, 0.034, 0.259)
       this.legs.push({ thigh, shin, foot, heel, s })
-      piece(t, j, s * 0.184, 0.458, 0, 0.101, 0.117, 0.129, ball)
+      this.shoulders.push(piece(t, j, s * 0.184, 0.458, 0, 0.101, 0.117, 0.129, ball))
       const upper = piece(r, j, 0, 0, 0, 0.084, 1, 0.082, ball),
         lower = piece(r, j, 0, 0, 0, 0.072, 1, 0.067, ball),
-        hand = piece(r, leather, 0, 0, 0, 0.067, 0.067, 0.079, ball)
+        hand = piece(r, this.gloveMat, 0, 0, 0, 0.067, 0.067, 0.079, ball)
       this.arms.push({ upper, lower, hand, s })
     }
     const bag = this.pack
@@ -71,7 +92,19 @@ export class RiderAnimation {
     piece(bag, white, 0, 0.211, 0.346, 0.428, 0.033, 0.014)
     piece(bag, label('CITY RIDER', '#142000', '#c1ed24', 78), 0, 0.37, 0.345, 0.304, 0.095, 0.012)
   }
-  pose(lean: number, tilt: number, steer: number, bar: number, stop = 0) {
+  setGender(gender: 'male' | 'female') {
+    const fem = gender === 'female'
+    this.chestMesh.scale.set(fem ? 0.2 : 0.244, 0.344, fem ? 0.14 : 0.158)
+    this.waistMesh.scale.set(fem ? 0.155 : 0.205, 0.14, fem ? 0.12 : 0.142)
+    this.hipMesh.scale.set(fem ? 0.214 : 0.19, 0.122, 0.15)
+    this.shoulders.forEach((m, idx) => {
+      const s = idx === 0 ? -1 : 1
+      m.position.x = s * (fem ? 0.162 : 0.188)
+      m.scale.set(fem ? 0.086 : 0.104, 0.112, 0.124)
+    })
+    this.ponytail.visible = fem
+  }
+  pose(lean: number, tilt: number, steer: number, bar: number, stop = 0, footY = -0.447) {
     this.torso.rotation.set(-tilt, 0, -lean * 0.19)
     this.helmet.rotation.set(tilt * 0.88, -steer * 0.72, lean * 0.17)
     for (const leg of this.legs) {
@@ -80,9 +113,9 @@ export class RiderAnimation {
         knee = vec(
           s * (0.213 + 0.115 * d + Math.abs(lean) * 0.051),
           -0.163 - 0.126 * d,
-          (this.passenger ? -0.22 : -0.318) + 0.17 * d,
+          (this.passenger ? -0.22 : -0.41) + 0.17 * d,
         )
-      const toe = vec(s * (0.2 + 0.173 * d), -0.447 - 0.262 * d, -0.033 * d)
+      const toe = vec(s * (0.205 + 0.17 * d), footY - 0.24 * d, (this.passenger ? -0.04 : -0.12) - 0.03 * d)
       align(leg.thigh, vec(s * 0.126, 0.05, 0), knee)
       align(leg.shin, knee, toe)
       leg.foot.position.copy(toe)
@@ -92,8 +125,8 @@ export class RiderAnimation {
       const s = a.s,
         shoulder = vec(s * 0.2, 0.46, 0).applyQuaternion(this.torso.quaternion)
       const hand = this.passenger
-        ? vec(0.196 * s, 0.186, -0.47)
-        : vec(s * 0.355 * Math.cos(steer), bar, -0.55 + s * 0.355 * Math.sin(steer))
+        ? vec(0.196 * s, 0.186, -0.42)
+        : vec(s * 0.327 * Math.cos(steer), bar, -0.558 + s * 0.327 * Math.sin(steer))
       const elbow = shoulder
         .clone()
         .lerp(hand, 0.51)
@@ -112,7 +145,28 @@ export class MotorcycleController {
   wheels: T.Group[] = []
   rider = new RiderAnimation()
   passenger = new RiderAnimation(true)
+  glbRiders: Partial<
+    Record<
+      'male' | 'female',
+      { root: T.Object3D; mixer?: T.AnimationMixer; clips: T.AnimationClip[]; active: T.AnimationAction | null }
+    >
+  > = {}
+  glbAttempted = new Set<'male' | 'female'>()
+  lastTime = 0
   body = mat(0xbad81c, 0.51, 0.24)
+  rim=mat(0,0.65)
+  mirror=mat(0x333333)
+  glass:T.Mesh[]=[]
+  guards:T.Mesh[]=[]
+  finish(color:string,t:Tuning){
+    this.body.color.set(color)
+    this.body.metalness=[.51,.22,.47,.97][t.body]
+    this.body.roughness=[.24,.58,.09,.13][t.body]
+    this.rim.color.set([color,'#eb743a','#ccefff','#ffc324'][t.rims])
+    this.mirror.color.set([0x24272e,0x833631,0xb8c5c6,0xd7bc83][t.mirrors])
+    this.glass.forEach(m=>m.scale.set(.096+t.mirrors*.014,.057+(t.mirrors===1?-.013:t.mirrors*.005),.034))
+    this.guards.forEach((m,i)=>m.visible=i%3<t.trim)
+  }
   tail = mat(0xa30c0d)
   lamp = mat(0xffffff)
   flash = [mat(0xa94f08), mat(0xa94f08)]
@@ -154,11 +208,12 @@ export class MotorcycleController {
       const ring = (m: T.Material, r: number, rad: number) => {
         piece(wheel, m, 0, 0, 0, 1, 1, 1, new T.TorusGeometry(r, rad, 12, 48)).rotation.y = Math.PI / 2
       }
-      ring(tire, 0.253, 0.065)
+      ring(tire, sign > 0 ? 0.256 : 0.252, sign > 0 ? 0.076 : 0.062)
       ring(dark, 0.197, 0.028)
-      ring(b, 0.209, 0.012)
+      ring(this.rim, 0.209, 0.012)
       for (const s of [-1, 1]) {
-        const disc = piece(wheel, steel, s * 0.047, 0, 0, 0.142, 0.013, 0.142, tube)
+        const discSize = sign < 0 ? 0.162 : 0.132
+        const disc = piece(wheel, steel, s * 0.047, 0, 0, discSize, 0.013, discSize, tube)
         disc.rotation.z = Math.PI / 2
         const hub = piece(wheel, dark, s * 0.06, 0, 0, 0.076, 0.018, 0.076, tube)
         hub.rotation.z = Math.PI / 2
@@ -216,6 +271,7 @@ export class MotorcycleController {
       mud.scale.z = 2
       mud.position.set(0, 0.316, sign * l)
       f.add(mud)
+      piece(f, steel, sign * 0.21, this.seat - 0.49, 0.025, 0.085, 0.018, 0.028)
     }
     mount(dark, 0, 0.488, -0.085, 0.193, 0.254, 0.276, ball)
     for (const s of [-1, 1]) {
@@ -317,7 +373,8 @@ export class MotorcycleController {
         ],
         0.01,
       )
-      piece(handle, dark, s * 0.374, 0.185, -0.078, 0.096, 0.057, 0.034, ball)
+      this.glass.push(piece(handle, this.mirror, s * 0.374, 0.185, -0.078, 0.096, 0.057, 0.034, ball))
+      for(let k=0;k<3;k++)this.guards.push(mount(this.rim,s*.235,.425+k*.055,-.11,.042,.032,.46))
       piece(handle, steel, s * 0.374, 0.185, -0.056, 0.085, 0.044, 0.017, ball)
     }
     piece(handle, dark, 0, 0.073, -0.079, 0.276, 0.156, 0.071).rotation.x = -0.42
@@ -378,7 +435,10 @@ export class MotorcycleController {
     mode: number,
     pack: boolean,
     coat: number,
+    gear?: { helmet: number; gloves: number; pants: number; shoes: number },
+    gender: 'male' | 'female' = 'male',
   ) {
+    this.rider.setGender(gender)
     this.root.position.set(p.x, p.y + 0.026, p.z)
     this.root.rotation.set(p.slope, -p.yaw, 0, 'YXZ')
     this.roll.rotation.z = -p.lean - p.wobble
@@ -389,15 +449,51 @@ export class MotorcycleController {
       w.parent!.rotation.y = i === 0 ? -p.steer : 0
     })
     this.handle.rotation.y = -p.steer
-    this.rider.root.visible = mode === 0 || p.fallen
+    const glbKey = gender === 'female' ? 'rider_female' : 'rider_male'
+    if (typeof window !== 'undefined' && !this.glbAttempted.has(gender)) {
+      this.glbAttempted.add(gender)
+      void assets.load(glbKey).then((rec) => {
+        if (rec?.status === 'ready') {
+          const inst = assets.instantiate(glbKey)
+          if (inst) {
+            inst.root.position.set(0, this.seat - 0.5, 0.12)
+            this.frame.add(inst.root)
+            this.glbRiders[gender] = { ...inst, active: null }
+          }
+        }
+      })
+    }
+    const dt = this.lastTime ? clamp(t - this.lastTime, 0, 0.1) : 0.016
+    this.lastTime = t
+    const activeGlb = this.glbRiders[gender]
+    for (const gKey of ['male', 'female'] as const) {
+      const entry = this.glbRiders[gKey]
+      if (entry) entry.root.visible = gKey === gender && (mode === 0 || p.fallen)
+    }
+    if (activeGlb?.mixer) {
+      const want = p.fallen ? 'fall' : p.speed > 2 ? 'ride' : 'idle'
+      const clip = activeGlb.clips.find((c) => c.name.toLowerCase().includes(want)) ?? activeGlb.clips[0]
+      if (clip) activeGlb.active = assets.crossFade(activeGlb.mixer, activeGlb.active, clip, 0.2)
+      activeGlb.mixer.update(dt)
+    }
+    this.rider.root.visible = !activeGlb && (mode === 0 || p.fallen)
     this.passenger.root.visible = p.loaded && mode === 0
     this.rider.pack.visible = pack
     this.rider.jacket.color.set(paint[coat])
-    const tilt = [0.51, 0.29, 0.14, 0.19, 0.57][this.index] + p.ax * 0.005
-    this.rider.pose(p.lean, tilt, p.steer, this.bar, clamp(1 - p.speed / 6))
-    this.passenger.pose(p.lean, 0.2, 0, 0.18)
+    if (gear) {
+      this.rider.helmetMat.color.set(paint[gear.helmet])
+      this.rider.pantsMat.color.set(paint[gear.pants])
+      this.rider.gloveMat.color.set(paint[gear.gloves])
+      this.rider.bootMat.color.set(paint[gear.shoes])
+    }
+    const tilt = [0.51, 0.29, 0.14, 0.19, 0.57][this.index] + p.ax * 0.008,
+      footY = 0.365 - this.seat + 0.04
+    this.rider.pose(p.lean, tilt, p.steer, this.bar, clamp(1 - p.speed / 6), footY)
+    this.passenger.pose(p.lean, 0.2, 0, 0.18, 0, footY)
     this.rider.root.position.x = p.fallen ? -Math.sign(p.lean) * Math.min(0.27, p.fallTime) : 0
     this.rider.root.position.y = this.seat + (p.fallen ? Math.min(0.82, p.fallTime) : 0)
+    this.rider.root.position.z = 0.12
+    this.passenger.root.position.set(0, this.seat + 0.03, 0.38)
     this.head.intensity = light ? 216 : 0
     this.lamp.emissive.setHex(light ? 0xfff5dc : 0x101011)
     this.tail.emissive.setHex(p.braking ? 0xff2c16 : light ? 0xd60800 : 0x590301)
@@ -428,6 +524,10 @@ export class CameraController {
   mode = 0
   angle = 0
   blend = 0
+  lookYaw = 0
+  lookPitch = 0
+  looking = false
+  sensitivity = 1
   switch() {
     this.mode = (this.mode + 1) % 3
     this.blend = 0.27
@@ -435,30 +535,48 @@ export class CameraController {
   update(p: MotorcyclePhysics, dt: number, distance: number, snap = false) {
     const cam = this.camera,
       mode = p.fallen ? 0 : this.mode
+    if (!this.looking) {
+      const k = snap ? 1 : 1 - Math.exp(-dt * 7)
+      this.lookYaw = lerp(this.lookYaw, 0, k)
+      this.lookPitch = lerp(this.lookPitch, 0, k)
+    }
     this.angle =
-      snap || mode
+      snap || mode === 1
         ? p.yaw
         : this.angle +
           Math.atan2(Math.sin(p.yaw - this.angle), Math.cos(p.yaw - this.angle)) *
             (1 - Math.exp(-dt * 9))
-    const s = Math.sin(this.angle),
-      c = Math.cos(this.angle),
-      d = distance + Math.min(0.96, p.speed * 0.006)
-    const eye = mode
-      ? vec(p.x, p.y + (mode === 1 ? 1.535 : 1.366), p.z)
-      : vec(p.x - s * d, p.y + 2.19 + d * 0.075 - p.slope * d, p.z + c * d)
-    if (mode) {
+    const orbitYaw = this.angle + (mode === 1 ? 0 : this.lookYaw),
+      s = Math.sin(orbitYaw),
+      c = Math.cos(orbitYaw),
+      distScale = mode === 2 ? Math.max(2.6, distance * 0.58) : distance,
+      d = distScale + Math.min(0.96, p.speed * 0.006)
+    const eye =
+      mode === 1
+        ? vec(p.x, p.y + 1.535, p.z)
+        : vec(
+            p.x - s * d,
+            p.y + (mode === 2 ? 1.75 : 2.19) + d * 0.075 - p.slope * d + Math.sin(this.lookPitch) * d * 0.65,
+            p.z + c * d,
+          )
+    if (mode === 1) {
       eye.x += c * Math.sin(p.lean) * 0.78
       eye.z += s * Math.sin(p.lean) * 0.78
+    } else {
+      eye.y = Math.max(eye.y, surface(eye.x, eye.z) + 0.35)
     }
-    const target = vec(p.x + s * 13, p.y + (mode ? -1.69 : 0.15) + p.slope * 12, p.z - c * 13)
+    const lookAngle = mode === 1 ? p.yaw + this.lookYaw : orbitYaw,
+      ls = Math.sin(lookAngle),
+      lc = Math.cos(lookAngle),
+      pitchOff = mode === 1 ? -Math.sin(this.lookPitch) * 8 : 0
+    const target = vec(p.x + ls * 13, p.y + (mode === 1 ? 0.6 + pitchOff : 0.45) + p.slope * 12, p.z - lc * 13)
     const old = cam.quaternion.clone(),
       f = snap || this.blend <= 0 ? 1 : clamp(dt * 16)
     cam.position.lerp(eye, f)
     cam.lookAt(target)
-    cam.rotateZ(-p.lean * (mode ? 0.49 : 0.085))
+    cam.rotateZ(-p.lean * (mode === 1 ? 0.49 : 0.085))
     cam.quaternion.slerp(old, 1 - f)
-    cam.fov = lerp(cam.fov, (mode ? 79 : 59) + Math.min(p.speed * 0.054, 9), snap ? 1 : clamp(dt * 6))
+    cam.fov = lerp(cam.fov, (mode === 1 ? 79 : mode === 2 ? 64 : 59) + Math.min(p.speed * 0.054, 9), snap ? 1 : clamp(dt * 6))
     cam.updateProjectionMatrix()
     this.blend -= dt
   }

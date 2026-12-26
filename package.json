@@ -8,21 +8,22 @@
     "test": "tsx tests.ts"
   },
   "dependencies": {
-    "three": "0.180.0",
+    "@fontsource/barlow": "5.2.5",
+    "@fontsource/barlow-condensed": "5.2.5",
+    "@vercel/analytics": "^2.0.1",
+    "lucide-react": "0.378.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "lucide-react": "0.378.0",
-    "@fontsource/barlow-condensed": "5.2.5",
-    "@fontsource/barlow": "5.2.5"
+    "three": "0.180.0"
   },
   "devDependencies": {
-    "prettier": "^3.5.3",
-    "vite": "^7.3.0",
-    "typescript": "5.8.3",
-    "@types/three": "0.180.0",
     "@types/react": "18.3.12",
     "@types/react-dom": "18.3.1",
+    "@types/three": "0.180.0",
+    "playwright-core": "^1.55.1",
+    "prettier": "^3.5.3",
     "tsx": "4.19.3",
-    "playwright-core": "^1.55.1"
+    "typescript": "5.8.3",
+    "vite": "^7.3.0"
   }
 }

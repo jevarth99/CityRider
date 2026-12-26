@@ -2,7 +2,7 @@ import * as T from 'three'
 import { Batch, mat, random, tex, label, tube, cube, ball, piece } from './geometry'
 import { grain, palmLeaf } from './plants'
 import { S, Point, ground, heights, NX, NZ, DX, clamp, dist, region, lerp } from './TerrainSystem'
-import { roads, signals, places, nearest, Node, isRed, nodes } from './NavigationSystem'
+import { roads, signals, jobStops as places, home, registerPump, nearest, Node, isRed, nodes } from './NavigationSystem'
 import { CollisionSystem } from './MotorcyclePhysics'
 const plain = mat(0xffffff),
   unlit = new T.MeshBasicMaterial({ color: 0xffffff }),
@@ -128,6 +128,12 @@ export class WorldEnvironment {
       'PHARMACY',
       'FUEL',
       'BUS STOP',
+      'CITY HOSPITAL',
+      'POLICE',
+      'SCHOOL',
+      'GROCERY',
+      'MOTO GARAGE',
+      'GRAND HOTEL',
       'PALM INN',
       'KITCHEN',
       'SILK HOUSE',
@@ -449,24 +455,32 @@ export class WorldEnvironment {
                 )
               }
             } else if (urban && rng() < 0.086 && !sign) {
-              b.add(plain, q.x, p.y + 4.5, q.z, 13, 0.8, 9, 0xf05430, a)
+              registerPump(q,p)
+              // Concrete forecourt, canopy, cashier shop, glowing dispenser screens & hoses
+              b.add(plain, q.x, p.y + 0.05, q.z, 15, 0.12, 11, 0x525b62, a)
+              b.add(plain, q.x, p.y + 4.5, q.z, 13, 0.72, 9, 0xf05430, a)
+              b.add(plain, q.x, p.y + 4.9, q.z, 13.2, 0.14, 9.2, 0xfdf7eb, a)
               for (const k of [-4, 4]) {
-                b.add(plain, q.x + cs * k, p.y + 2, q.z - sn * k, 0.65, 4, 0.65, 0xffefe1)
-                b.add(plain, q.x + cs * k, p.y + 0.93, q.z - sn * k, 1.25, 1.86, 1.15, 0x207579)
+                b.add(plain, q.x + cs * k, p.y + 2.1, q.z - sn * k, 0.55, 4.2, 0.55, 0xffefe1)
+                b.add(plain, q.x + cs * k, p.y + 0.95, q.z - sn * k, 1.25, 1.9, 1.1, 0x1e6f73, a)
+                b.add(this.lamp, q.x + cs * k, p.y + 1.35, q.z - sn * k, 0.65, 0.42, 1.16, 0x44ffaa, a)
+                b.add(plain, q.x + cs * (k + 0.7), p.y + 1.0, q.z - sn * (k + 0.7), 0.08, 1.2, 0.08, 0x16181d)
                 this.collision.add(q.x + cs * k, q.z - sn * k, 0.87)
               }
+              b.add(plain, q.x - sn * 4.4, p.y + 1.6, q.z - cs * 4.4, 5.2, 3.2, 3.2, 0x263845, a)
+              b.add(this.windows, q.x - sn * 2.75, p.y + 1.5, q.z - cs * 2.75, 4.2, 1.8, 0.14, 0xffffff, a)
               b.add(
                 signs[7],
                 q.x - sn * 4.6,
                 p.y + 4.54,
                 q.z - cs * 4.6,
-                4,
-                0.97,
+                4.4,
+                1.0,
                 0.1,
                 0xffffff,
                 a + Math.PI,
               )
-            } else
+            } else {
               building(
                 q.x,
                 q.z,
@@ -475,6 +489,17 @@ export class WorldEnvironment {
                 z < 304 * S || x < 730 * S,
                 sign ? label(sign.name.toUpperCase(), '#ecffca', '#164549') : undefined,
               )
+              if (sign) {
+                const fx = q.x - sn * 4.8,
+                  fz = q.z - cs * 4.8
+                b.add(plain, fx, p.y + 0.55, fz, 2.8, 1.0, 0.8, 0x854d27, a)
+                b.add(plain, fx, p.y + 2.25, fz, 3.2, 0.16, 1.6, 0xf97316, a)
+                for (const tOff of [-2.2, 2.2]) {
+                  b.add(plain, fx + cs * tOff, p.y + 0.42, fz - sn * tOff, 0.8, 0.72, 0.8, 0xe2d5be, a)
+                  b.add(plain, fx + cs * tOff, p.y + 0.25, fz - sn * (tOff + 0.7), 0.4, 0.45, 0.4, 0x9c4a32, a)
+                }
+              }
+            }
           }
         }
         if (total - lastTree > (urban ? 16 : 10)) {
@@ -639,6 +664,23 @@ export class WorldEnvironment {
       if (nearest({ x, z }).distance < 13) continue
       b.add(plain, x, h + 0.15, z, 22, 0.18, 15, 0x61686a)
       for (let k = -3; k <= 3; k++) b.add(plain, x + k * 3, h + 0.26, z, 0.12, 0.026, 6, 0xfef4db)
+    }
+    // Player Home exterior + balcony + windows + parking bay in residential area
+    {
+      const hn = home.node,
+        hx = hn.x + 12.5,
+        hz = hn.z - 10,
+        hy = ground(hx, hz),
+        hb = batch(hx, hz)
+      hb.add(plain, hx, hy + 0.08, hz + 3.5, 9.5, 0.16, 13.5, 0x4b555c)
+      hb.add(plain, hx, hy + 2.3, hz, 8.2, 4.4, 7.2, 0xf2e3c6)
+      hb.add(plain, hx, hy + 4.85, hz, 9.2, 0.75, 8.2, 0xb84c2e)
+      hb.add(plain, hx - 1.6, hy + 1.25, hz + 3.65, 1.3, 2.4, 0.18, 0x5c3621)
+      hb.add(this.windows, hx + 1.8, hy + 2.9, hz + 3.65, 2.4, 1.2, 0.14, 0xffffff)
+      hb.add(plain, hx + 1.8, hy + 2.15, hz + 4.2, 2.8, 0.15, 1.1, 0xd9cdb8)
+      hb.add(plain, hx + 2.1, hy + 1.5, hz + 3.65, 2.4, 2.8, 0.18, 0x33404a)
+      hb.add(label('RIDER HOME', '#fff8e2', '#1c3b47'), hx, hy + 3.9, hz + 3.72, 3.6, 0.78, 0.12, 0xffffff)
+      this.collision.add(hx, hz, 4.2)
     }
   }
   update(p: Point, t: number, range: number) {

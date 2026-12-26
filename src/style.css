@@ -842,6 +842,19 @@ small {
     background: #ffc72680;
   }
 }
+.boost small{color:var(--lime)}.boost{margin-bottom:4px}.sale{min-height:54px}.apps{grid-template-columns:repeat(4,1fr)}.apps button{font-size:14px}.phonebody h4{margin:18px 0 8px}.sale b{white-space:nowrap}
+.trip{margin-top:10px;padding:14px;background:#ffffff0a;border-radius:14px;line-height:1.5}.trip summary{cursor:pointer;color:var(--lime)}.trip p{margin:10px 0}
+.dispatch{display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding:9px 0;border-bottom:1px solid #ffffff18}.dispatch button{background:#ccfc42;color:#14200c;padding:12px 15px}.apps{margin:17px 0;gap:14px 8px}.apps span{width:49px;height:49px}
+
+.meters{margin:0 0 4px}.meters meter{width:42%;height:8px;accent-color:var(--lime)}meter::-webkit-meter-optimum-value{background:var(--lime)}
+.hud.tired{box-shadow:inset 0 0 90px #ff5a2440}
+.rows input[type=number]{font:inherit;color:white;background:#1b343e;border:1px solid #68858d;padding:9px;width:128px;border-radius:8px}
+
+.workshop{position:absolute;inset:3vh auto 3vh 3vw;width:min(360px,94vw);background:#112029fa;padding:20px;border-radius:18px;overflow:auto;pointer-events:auto;touch-action:pan-y;box-shadow:0 12px 70px #0009}
+.workshop header{margin:0 0 14px}.workshop h3{margin:0;font-size:23px}.workshop .swatches button{width:29px;height:29px}
+.workshop>button,.sale{display:flex;justify-content:space-between;width:100%;padding:11px;background:#ffffff0c;margin:5px 0;text-align:left;font-size:16px}
+.workshop p,.purchase span,.workshop b,.sale b{color:var(--lime)}.workshop p{position:sticky;top:0;background:#112029;padding:6px 0;margin:6px 0}
+.garage aside{touch-action:pan-x}
 .hud button.jobbar {
   height: auto;
   min-height: 56px;

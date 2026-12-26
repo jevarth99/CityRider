@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { places, roads, Node } from './NavigationSystem'
+import { pumps, places, home, roads, curbPoint, Node } from './NavigationSystem'
 import { S, outlines, Point, ground } from './TerrainSystem'
 import { random } from './geometry'
 import type { Game } from './Game'
@@ -107,55 +107,61 @@ function drawAtlas() {
   }
   return atlas
 }
-export function MapView({ g, mini = false }: { g: Game; mini?: boolean }) {
+export function MapView({ g, mini = false, zoom = 1, onZoom }: { g: Game; mini?: boolean; zoom?: number; onZoom?: (z: number) => void }) {
   const ref = useRef<HTMLCanvasElement>(null)
+  const pinchRef = useRef<number | null>(null)
   const p = g.p,
     c = g.career
   useEffect(() => {
     const canvas = ref.current!,
       ctx = canvas.getContext('2d')!,
-      scale = mini ? 3.45 : 1.5
+      scale = (mini ? 3.45 : 1.5) * zoom
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.fillStyle = '#075367'
     ctx.fillRect(0, 0, canvas.width, canvas.height)
     if (mini) {
       ctx.translate(160, 160)
       ctx.rotate(-p.yaw)
+    } else if (zoom > 1) {
+      ctx.translate(900, 510)
     }
     ctx.scale(scale, scale)
-    if (mini) ctx.translate(-p.x / S, -p.z / S)
+    if (mini || zoom > 1) ctx.translate(-p.x / S, -p.z / S)
     ctx.lineCap = ctx.lineJoin = 'round'
     if (!atlas) drawAtlas()
     ctx.drawImage(mini ? miniAtlas : atlas, 0, 0, 1200, 680)
+    const iconScale = mini ? 1 : 1 / Math.sqrt(zoom)
     const pin = (q: Point, color: string, rad: number, txt = '') => {
       ctx.beginPath()
-      ctx.arc(q.x / S, q.z / S, rad, 0, 7)
+      ctx.arc(q.x / S, q.z / S, rad * iconScale, 0, 7)
       ctx.fillStyle = color
       ctx.fill()
       ctx.strokeStyle = '#10212c'
-      ctx.lineWidth = 1.4
+      ctx.lineWidth = 1.4 * iconScale
       ctx.stroke()
       if (txt) {
         ctx.fillStyle = '#101e22'
         ctx.textAlign = 'center'
-        ctx.font = 'bold 12px Arial'
-        ctx.fillText(txt, q.x / S, q.z / S + 4)
+        ctx.font = `bold ${Math.round(12 * iconScale)}px Arial`
+        ctx.fillText(txt, q.x / S, q.z / S + 4 * iconScale)
       }
     }
     for (const place of places)
       if (place.food) pin(place.node, '#ff9b50', mini ? 2.6 : 7, mini ? '' : 'F')
+    for(const pump of pumps)pin(places[pump.id].node,'#58dbff',mini?3:5,mini?'':'P')
+    pin(home.node, '#a6ff4d', mini ? 3.2 : 8, mini ? '' : 'H')
     if (c.route.length) {
       const path = [p, ...c.route]
-      line(ctx, path, mini ? 4.1 : 8, '#172432')
-      line(ctx, path, mini ? 2.4 : 5, '#ccff22')
+      line(ctx, path, (mini ? 4.1 : 8) * iconScale, '#172432')
+      line(ctx, path, (mini ? 2.4 : 5) * iconScale, '#ffd60a')
     }
     if (c.job) {
-      pin(places[c.job.from].node, '#92eeff', mini ? 3.3 : 11, mini ? '' : 'A')
-      pin(places[c.job.to].node, '#c8fa2e', mini ? 3.3 : 11, mini ? '' : 'B')
+      pin(curbPoint(places[c.job.from].node), '#92eeff', mini ? 3.3 : 11, mini ? '' : 'A')
+      pin(curbPoint(places[c.job.to].node), '#c8fa2e', mini ? 3.3 : 11, mini ? '' : 'B')
     } else if (c.target) pin(c.target.node, '#caff31', mini ? 3.3 : 10)
     ctx.translate(p.x / S, p.z / S)
     ctx.rotate(p.yaw)
-    ctx.scale(mini ? 0.59 : 1, mini ? 0.59 : 1)
+    ctx.scale((mini ? 0.59 : 1) * iconScale, (mini ? 0.59 : 1) * iconScale)
     ctx.beginPath()
     ctx.moveTo(0, -13)
     ctx.lineTo(9, 10)
@@ -174,13 +180,41 @@ export function MapView({ g, mini = false }: { g: Game; mini?: boolean }) {
       className={mini ? 'mini' : 'atlas'}
       width={mini ? 320 : 1800}
       height={mini ? 320 : 1020}
+      onWheel={(e) => {
+        if (mini || !onZoom) return
+        e.preventDefault()
+        onZoom(Math.min(4, Math.max(1, Math.round((zoom - Math.sign(e.deltaY) * 0.35) * 100) / 100)))
+      }}
+      onTouchStart={(e) => {
+        if (mini || !onZoom || e.touches.length !== 2) return
+        const dx = e.touches[0].clientX - e.touches[1].clientX,
+          dy = e.touches[0].clientY - e.touches[1].clientY
+        pinchRef.current = Math.hypot(dx, dy)
+      }}
+      onTouchMove={(e) => {
+        if (mini || !onZoom || e.touches.length !== 2 || !pinchRef.current) return
+        const dx = e.touches[0].clientX - e.touches[1].clientX,
+          dy = e.touches[0].clientY - e.touches[1].clientY,
+          d = Math.hypot(dx, dy)
+        onZoom(Math.min(4, Math.max(1, Math.round(zoom * (d / pinchRef.current) * 100) / 100)))
+        pinchRef.current = d
+      }}
+      onTouchEnd={() => (pinchRef.current = null)}
       onClick={(e) => {
         if (mini || c.job) return
         const r = e.currentTarget.getBoundingClientRect(),
-          q = {
-            x: ((e.clientX - r.left) / r.width) * 1200 * S,
-            z: ((e.clientY - r.top) / r.height) * 680 * S,
-          }
+          nx = (e.clientX - r.left) / r.width,
+          ny = (e.clientY - r.top) / r.height,
+          q =
+            zoom > 1
+              ? {
+                  x: p.x + (nx - 0.5) * (1200 * S / zoom),
+                  z: p.z + (ny - 0.5) * (680 * S / zoom),
+                }
+              : {
+                  x: nx * 1200 * S,
+                  z: ny * 680 * S,
+                }
         const d = (v: Node) => Math.hypot(v.x - q.x, v.z - q.z)
         c.waypoint = [...places].sort((a, b) => d(a.node) - d(b.node))[0].id
         c.navigate(p)

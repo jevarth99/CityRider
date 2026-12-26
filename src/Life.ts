@@ -4,6 +4,8 @@ import { mat, ball, tube, random, piece, Batch, label } from './geometry'
 import { Node, signals, roads, nearest, places, isRed } from './NavigationSystem'
 import { Point, dist, lerp, clamp, ground, S } from './TerrainSystem'
 import { MotorcyclePhysics, Solid } from './MotorcyclePhysics'
+import { resolveNpcSchedule, resolveAnimalBehavior, resolveVehicleState } from './BehaviorSystem'
+import { assets, DEFAULT_LOD } from './AssetManager'
 const black = mat(0x21252c),
   metal = mat(0x839196, 0.41),
   blue = mat(0x1a5968),
@@ -48,6 +50,8 @@ function twoWheel(bicycle = false) {
 }
 type Actor = Solid & {
   model: T.Group
+  glbReplaced?: boolean
+  kindIdx: number
   sign: number
   line: Node[]
   u: number
@@ -80,6 +84,7 @@ export class TrafficAI {
       this.root.add(model)
       this.actors.push({
         model,
+        kindIdx: idx,
         x: 0,
         z: 0,
         radius: idx === 5 ? 2.14 : idx === 3 || idx === 6 ? 0.59 : 1.36,
@@ -111,24 +116,55 @@ export class TrafficAI {
       const f = a.u - k
       a.x = lerp(n.x, b.x, f) + dz * a.lane
       a.z = lerp(n.z, b.z, f) - dx * a.lane
+      const vehId =
+        a.kindIdx === 5
+          ? 'vehicle_bus'
+          : a.kindIdx === 0
+            ? 'car_sedan'
+            : a.kindIdx === 1
+              ? 'car_hatchback'
+              : a.kindIdx === 2
+                ? 'car_suv'
+                : a.kindIdx === 4
+                  ? 'vehicle_van'
+                  : null
+      if (vehId && !a.glbReplaced && assets.get(vehId)?.status === 'ready') {
+        const inst = assets.instantiate(vehId)
+        if (inst) {
+          a.model.removeFromParent()
+          const wrap = new T.Group()
+          wrap.add(inst.root)
+          this.root.add(wrap)
+          a.model = wrap
+          a.glbReplaced = true
+        }
+      }
       let goal = a.max
+      let atRed = false
+      let minObs = Infinity
       for (const light of signals) {
         const x = light.x - a.x,
           z = light.z - a.z,
           d = x * dx + z * dz
-        if (d > 7 && d < 35 && Math.abs(x * dz - z * dx) < 8 && isRed(light, t, Math.abs(dz) > 0.707))
+        if (d > 7 && d < 35 && Math.abs(x * dz - z * dx) < 8 && isRed(light, t, Math.abs(dz) > 0.707)) {
+          atRed = true
           goal = Math.min(goal, Math.sqrt(8 * Math.max(0, d - 11 - a.radius)))
+        }
       }
       const brake = (q: Point, r: number) => {
         const x = q.x - a.x,
           z = q.z - a.z,
           d = x * dx + z * dz
-        if (d > 0 && d < 25 && Math.abs(x * dz - z * dx) < 1.8)
+        if (d > 0 && d < 25 && Math.abs(x * dz - z * dx) < 1.8) {
+          minObs = Math.min(minObs, d)
           goal = Math.min(goal, Math.max(0, (d - r - a.radius - 2) * 0.94))
+        }
       }
       brake(p, 1.3)
       for (const q of this.actors)
         if (q !== a && q.line === a.line && q.sign === s && q.model.visible) brake(q, q.radius)
+      const vState = resolveVehicleState(atRed, minObs, a)
+      if (vState === 'brake_signal' || vState === 'brake_obstacle') goal = Math.min(goal, a.max)
       a.v += clamp(goal - a.v, -dt * 6, dt * 2.65)
       a.u += (a.v * dt * s) / l
       if (a.u >= a.line.length - 1 || a.u < 0) {
@@ -145,6 +181,22 @@ export class TrafficAI {
     }
   }
 }
+type Profession =
+  | 'office'
+  | 'doctor'
+  | 'nurse'
+  | 'police'
+  | 'shopkeeper'
+  | 'restaurant'
+  | 'delivery'
+  | 'construction'
+  | 'guard'
+  | 'student'
+  | 'teacher'
+  | 'mechanic'
+  | 'vendor'
+  | 'cleaner'
+  | 'pedestrian'
 type Life = Point & {
   node: Node
   dir: number
@@ -152,12 +204,54 @@ type Life = Point & {
   seed: number
   heading: number
   shirt: number
+  gender: 'male' | 'female'
+  role: Profession
+  skin: number
+  hair: number
 }
 export class StreetLife {
   people: Life[] = []
   mesh = new T.InstancedMesh(new T.SphereGeometry(1, 9, 7), white, 5600)
   obj = new T.Object3D()
   root = new T.Group()
+  glbPool = new Map<
+    Life,
+    { id: string; root: T.Object3D; mixer?: T.AnimationMixer; clips: T.AnimationClip[]; active: T.AnimationAction | null }
+  >()
+  lastT = 0
+  tryGlb(
+    actor: Life,
+    assetId: string,
+    distance: number,
+    maxDist: number,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    wantAnim: string,
+    dt: number,
+  ) {
+    if (distance >= maxDist || assets.get(assetId)?.status !== 'ready') return false
+    let pooled = this.glbPool.get(actor)
+    if (!pooled && this.glbPool.size < 20) {
+      const inst = assets.instantiate(assetId)
+      if (inst) {
+        pooled = { id: assetId, ...inst, active: null }
+        this.root.add(pooled.root)
+        this.glbPool.set(actor, pooled)
+      }
+    }
+    if (!pooled) return false
+    pooled.root.visible = true
+    pooled.root.position.set(x, y, z)
+    pooled.root.rotation.set(0, yaw, 0)
+    if (pooled.mixer) {
+      const clip = pooled.clips.find((c) => c.name.toLowerCase().includes(wantAnim)) ?? pooled.clips[0]
+      if (clip) pooled.active = assets.crossFade(pooled.mixer, pooled.active, clip, 0.2)
+      pooled.mixer.update(dt)
+    }
+    return true
+  }
   constructor() {
     this.root.add(this.mesh)
     this.mesh.frustumCulled = false
@@ -165,9 +259,28 @@ export class StreetLife {
     const rng = random(422),
       b = new Batch(),
       stop = label('BUS STOP', '#ffffff', '#164379')
+    const roles: Profession[] = [
+      'pedestrian',
+      'office',
+      'student',
+      'shopkeeper',
+      'restaurant',
+      'delivery',
+      'doctor',
+      'nurse',
+      'police',
+      'construction',
+      'guard',
+      'teacher',
+      'mechanic',
+      'vendor',
+      'cleaner',
+    ]
+    const skins = [0xa86b4f, 0xc48b69, 0x8a543a, 0x6c422d]
+    const hairs = [0x1c1817, 0x2f2119, 0x453024, 0x111216]
     for (const [id, r] of roads.entries()) {
       if (r.bridge) continue
-      for (let i = 4; i < r.points.length - 4; i += id < 15 ? 6 : 14) {
+      for (let i = 4; i < r.points.length - 4; i += id < 15 ? 5 : 13) {
         const node = r.points[i],
           next = r.points[i + 1],
           heading = Math.atan2(next.x - node.x, next.z - node.z),
@@ -176,19 +289,23 @@ export class StreetLife {
           z = node.z - Math.sin(heading) * s * (r.width + 1.31)
         const pick = rng(),
           type =
-            pick < 0.09
+            pick < 0.08
               ? 1
-              : pick < 0.16
-                ? 2
-                : pick < 0.23
-                  ? 3
-                  : pick < 0.32
-                    ? 4
-                    : pick < 0.38
-                      ? 5
-                      : pick < 0.46
-                        ? 6
-                        : 0
+              : pick < 0.14
+                ? 8
+                : pick < 0.21
+                  ? 2
+                  : pick < 0.28
+                    ? 3
+                    : pick < 0.37
+                      ? 4
+                      : pick < 0.43
+                        ? 5
+                        : pick < 0.49
+                          ? 6
+                          : 0
+        const gender = rng() < 0.5 ? 'male' : 'female'
+        const role = roles[Math.floor(rng() * roles.length)]
         this.people.push({
           x,
           z,
@@ -197,7 +314,11 @@ export class StreetLife {
           dir: s,
           type,
           seed: rng() * 27,
-          shirt: [0xe84c2e, 0x1f798b, 0x254379, 0xf3e5ca, 0xe8ac55][Math.floor(rng() * 5)],
+          gender,
+          role,
+          skin: skins[Math.floor(rng() * skins.length)],
+          hair: hairs[Math.floor(rng() * hairs.length)],
+          shirt: [0xe84c2e, 0x1f798b, 0x254379, 0xf3e5ca, 0xe8ac55, 0x6b4c9a][Math.floor(rng() * 6)],
         })
         if ((type === 3 || type === 5) && nearest({ x, z }).distance > r.width) {
           b.add(plain, x, node.y + 0.49, z, 0.89, 0.151, 2.96, 0x994e30, heading)
@@ -239,13 +360,20 @@ export class StreetLife {
             dir: 1,
             type: 7,
             seed: rng() * 20,
+            gender: 'male',
+            role: 'pedestrian',
+            skin: 0x8a543a,
+            hair: 0x1c1817,
             shirt: 0x9b6d46,
           })
       }
     }
     b.finish(this.root)
   }
-  update(p: Point, t: number, waiting: Node | null) {
+  update(p: Point, t: number, waiting: Node | null, hour = 14) {
+    const dt = this.lastT ? clamp(t - this.lastT, 0, 0.1) : 0.016
+    this.lastT = t
+    for (const entry of this.glbPool.values()) entry.root.visible = false
     const obj = this.obj
     let n = 0
     const part = (
@@ -275,9 +403,14 @@ export class StreetLife {
       shirt: number,
       seat = false,
       photo = false,
+      gender: 'male' | 'female' = 'male',
+      role: Profession = 'pedestrian',
+      skin = 0xa86b4f,
+      hair = 0x231e1d,
     ) => {
       const cs = Math.cos(angle),
-        sn = Math.sin(angle)
+        sn = Math.sin(angle),
+        fem = gender === 'female'
       const piece = (
         a: number,
         b: number,
@@ -288,42 +421,85 @@ export class StreetLife {
         c: number,
         rot = 0,
       ) => part(x + a * cs + f * sn, y + b, z - a * sn + f * cs, w, h, d, c, rot, angle)
-      piece(0, 1.146, 0, 0.215, 0.365, 0.154, shirt)
-      piece(0, 1.626, 0, 0.129, 0.165, 0.134, 0xa86b4f)
-      piece(0, 1.722, -0.025, 0.136, 0.091, 0.131, 0x231e1d)
+      const topCol =
+        role === 'doctor' || role === 'nurse'
+          ? 0xf4f7fa
+          : role === 'police'
+            ? 0x1c3154
+            : role === 'construction'
+              ? 0xf59e0b
+              : role === 'guard'
+                ? 0x334155
+                : role === 'mechanic'
+                  ? 0x1d4ed8
+                  : role === 'delivery'
+                    ? 0xc6fc32
+                    : shirt
+      const pantsCol =
+        role === 'police' || role === 'guard'
+          ? 0x182235
+          : role === 'doctor'
+            ? 0x385069
+            : fem && role === 'pedestrian'
+              ? 0x4b3556
+              : 0x203349
+      // Torso & waist/hips
+      piece(0, 1.15, 0, fem ? 0.175 : 0.225, 0.355, fem ? 0.135 : 0.158, topCol)
+      if (fem) piece(0, 0.92, 0, 0.185, 0.14, 0.14, pantsCol)
+      // Head, neck & distinct hairstyles / hats
+      piece(0, 1.48, 0, 0.06, 0.08, 0.06, skin)
+      piece(0, 1.626, 0, fem ? 0.118 : 0.13, 0.16, fem ? 0.124 : 0.134, skin)
+      if (role === 'construction') {
+        piece(0, 1.74, 0, 0.155, 0.075, 0.16, 0xfacc15)
+      } else if (role === 'police' || role === 'guard') {
+        piece(0, 1.74, 0.015, 0.145, 0.06, 0.16, 0x132238)
+      } else if (fem) {
+        piece(0, 1.72, -0.02, 0.136, 0.1, 0.136, hair)
+        piece(0, 1.59, -0.115, 0.085, 0.16, 0.065, hair)
+      } else {
+        piece(0, 1.725, -0.02, 0.135, 0.085, 0.132, hair)
+      }
+      if (role === 'student' || role === 'delivery') {
+        piece(0, 1.18, -0.14, 0.16, 0.22, 0.08, role === 'delivery' ? 0xf97316 : 0x3b4859)
+      }
+      if (role === 'shopkeeper' || role === 'restaurant' || role === 'vendor') {
+        piece(0, 1.05, 0.085, 0.16, 0.28, 0.02, 0xf8fafc)
+      }
       if (photo) piece(0, 1.55, 0.29, 0.115, 0.073, 0.018, 0x14151c)
+      const hipW = fem ? 0.082 : 0.098,
+        armX = fem ? 0.185 : 0.228
       for (const s of [-1, 1]) {
         const a = s * swing
-        piece(s * 0.097, 0.68, seat ? 0.19 : a * 0.205, 0.092, 0.267, 0.091, 0x203349, seat ? -1.47 : -a)
+        piece(s * hipW, 0.68, seat ? 0.19 : a * 0.205, fem ? 0.082 : 0.094, 0.267, 0.09, pantsCol, seat ? -1.47 : -a)
         piece(
-          s * 0.097,
+          s * hipW,
           0.29,
           seat ? 0.38 : a * 0.52,
-          0.075,
+          fem ? 0.066 : 0.076,
           0.247,
-          0.078,
-          0x28374a,
+          0.076,
+          pantsCol,
           seat ? 0 : -a * 0.66,
         )
-        piece(s * 0.097, 0.07, seat ? 0.43 : a * 0.602 + 0.045, 0.088, 0.062, 0.141, 0x22252b)
+        piece(s * hipW, 0.07, seat ? 0.43 : a * 0.602 + 0.045, 0.082, 0.06, 0.138, 0x22252b)
         piece(
-          s * 0.224,
+          s * armX,
           1.226,
           photo ? 0.138 : -a * 0.165,
-          0.069,
+          fem ? 0.058 : 0.07,
           0.199,
-          0.082,
-          shirt,
+          0.078,
+          topCol,
           photo ? -1.59 : a,
         )
         piece(
-          s * (photo ? 0.12 : 0.25),
+          s * (photo ? 0.12 : armX + 0.02),
           photo ? 1.421 : 0.936,
           photo ? 0.26 : -a * 0.396 + 0.054,
-          0.057,
+          fem ? 0.048 : 0.058,
           0.166,
-          0.066,
-          0xb4744e,
+          0.062,
+          skin,
           photo ? 0.35 : a - 0.28,
         )
       }
@@ -361,52 +537,114 @@ export class StreetLife {
           x = a.x - cs * dog * a.dir,
           z = a.z + sn * dog * a.dir
         const rest = a.seed % 3 > 2
-        part(x, y + (rest ? 0.145 : 0.38), z, 0.16, 0.152, 0.314, 0xab6738)
-        part(x, y + (rest ? 0.18 : 0.57), z + 0.24, 0.129, 0.131, 0.154, 0x87532e)
-        for (const s of [-1, 1])
-          for (const k of [-1, 1])
-            part(
-              x + s * 0.11,
-              y + 0.17,
-              z + k * 0.17,
-              0.041,
-              rest ? 0.065 : 0.19,
-              0.05,
-              0x654530,
-              Math.sin(phase * 7) * s * k * 0.43,
-            )
+        if (!this.tryGlb(a, 'animal_dog', distance, DEFAULT_LOD.animals.full, x, y, z, a.heading, rest ? 'sit' : dog > 0.1 ? 'walk' : 'idle', dt)) {
+          part(x, y + (rest ? 0.145 : 0.38), z, 0.16, 0.152, 0.314, 0xab6738)
+          part(x, y + (rest ? 0.18 : 0.57), z + 0.24, 0.129, 0.131, 0.154, 0x87532e)
+          for (const s of [-1, 1])
+            for (const k of [-1, 1])
+              part(
+                x + s * 0.11,
+                y + 0.17,
+                z + k * 0.17,
+                0.041,
+                rest ? 0.065 : 0.19,
+                0.05,
+                0x654530,
+                Math.sin(phase * 7) * s * k * 0.43,
+              )
+        }
+      } else if (a.type === 8) {
+        // Cat near houses/shops: uses BehaviorSystem state machine
+        const state = resolveAnimalBehavior('cat', distance, nearest(a).distance, phase),
+          flee = state === 'flee' ? Math.max(0, 5 - distance) * 0.9 : 0,
+          x = a.x + cs * flee * a.dir,
+          z = a.z - sn * flee * a.dir,
+          sit = state === 'sit'
+        if (!this.tryGlb(a, 'animal_cat', distance, DEFAULT_LOD.animals.full, x, y, z, a.heading, flee > 0 ? 'run' : sit ? 'sit' : 'walk', dt)) {
+          part(x, y + (sit ? 0.18 : 0.22), z, 0.09, 0.1, 0.2, 0xd8a872)
+          part(x, y + (sit ? 0.28 : 0.31), z + 0.12, 0.08, 0.085, 0.09, 0xc9925b)
+          part(x, y + (sit ? 0.24 : 0.28), z - 0.13, 0.025, 0.12, 0.025, 0xb87e48, 0.4)
+        }
       } else if (a.type === 2 || a.type === 6) {
         const bird = a.type === 2,
-          fly = bird ? distance < 27 || a.seed > 16 : true
+          fly = bird ? resolveAnimalBehavior('bird', distance, 10, phase) === 'fly' : true
         const x = a.x + (fly ? Math.sin(phase * 0.81) * 3 : 0),
           z = a.z + (fly ? Math.cos(phase * 0.81) * 4 : 0),
           h = y + (bird ? (fly ? 6 + Math.sin(phase) : 0.14) : 0.82 + 0.43 * Math.cos(phase * 3))
-        for (const s of [-1, 1])
-          part(
-            x + s * (bird ? 0.18 : 0.052),
-            h + Math.sin(phase * 10) * 0.077,
-            z,
-            bird ? 0.207 : 0.06,
-            0.035,
-            bird ? 0.095 : 0.062,
-            bird ? 0x303343 : 0xf78817,
-            phase * 5,
-          )
+        if (!bird || !this.tryGlb(a, 'animal_bird', distance, DEFAULT_LOD.animals.full, x, h, z, phase, fly ? 'fly' : 'perch', dt)) {
+          for (const s of [-1, 1])
+            part(
+              x + s * (bird ? 0.18 : 0.052),
+              h + Math.sin(phase * 10) * 0.077,
+              z,
+              bird ? 0.207 : 0.06,
+              0.035,
+              bird ? 0.095 : 0.062,
+              bird ? 0x303343 : 0xf78817,
+              phase * 5,
+            )
+        }
       } else {
+        const sched = resolveNpcSchedule(a.role, hour, a.seed)
+        if (!sched.active) continue
         const crossing = a.type === 4 && signals.some((v) => dist(v, a.node) < 22),
-          m = (a.type === 0 || a.type === 4) && !crossing ? Math.sin(phase * 0.22) * 6 : 0
+          m = (a.type === 0 || a.type === 4) && !crossing ? Math.sin(phase * 0.22 * sched.speedScale) * 6 : 0
         const cross = crossing ? (Math.sin(phase * 0.18) + 1) * 7 * a.dir : 0
         const avoid = clamp((3.25 - distance) * 0.71) * a.dir
-        human(
-          a.x + sn * m - cs * cross + cs * avoid,
-          y - (a.type === 3 ? 0.37 : 0),
-          a.z + cs * m + sn * cross - sn * avoid,
-          a.heading + (crossing ? Math.PI / 2 : Math.cos(phase * 0.22) < 0 ? Math.PI : 0),
-          m || crossing ? 0.42 * Math.sin(phase * 5) : 0,
-          a.shirt,
-          a.type === 3,
-          a.seed > 24,
-        )
+        const nx = a.x + sn * m - cs * cross + cs * avoid,
+          ny = y - (a.type === 3 ? 0.37 : 0),
+          nz = a.z + cs * m + sn * cross - sn * avoid,
+          ang = a.heading + (crossing ? Math.PI / 2 : Math.cos(phase * 0.22 * sched.speedScale) < 0 ? Math.PI : 0),
+          swing = m || crossing ? 0.42 * Math.sin(phase * 5 * sched.speedScale) : 0
+        const npcAssetId =
+          a.role === 'doctor' || a.role === 'nurse'
+            ? 'npc_doctor'
+            : a.role === 'police' || a.role === 'guard'
+              ? 'npc_police'
+              : a.role === 'construction' || a.role === 'mechanic'
+                ? 'npc_worker'
+                : a.role === 'student'
+                  ? 'npc_student'
+                  : 'npc_office'
+        let usedGlb = false
+        if (distance < DEFAULT_LOD.characters.full && assets.get(npcAssetId)?.status === 'ready') {
+          let pooled = this.glbPool.get(a)
+          if (!pooled && this.glbPool.size < 16) {
+            const inst = assets.instantiate(npcAssetId)
+            if (inst) {
+              pooled = { id: npcAssetId, ...inst, active: null }
+              this.root.add(pooled.root)
+              this.glbPool.set(a, pooled)
+            }
+          }
+          if (pooled) {
+            pooled.root.visible = true
+            pooled.root.position.set(nx, ny, nz)
+            pooled.root.rotation.set(0, ang, 0)
+            if (pooled.mixer) {
+              const want = a.type === 3 ? 'sit' : Math.abs(swing) > 0.05 ? 'walk' : 'idle'
+              const clip = pooled.clips.find((c) => c.name.toLowerCase().includes(want)) ?? pooled.clips[0]
+              if (clip) pooled.active = assets.crossFade(pooled.mixer, pooled.active, clip, 0.2)
+              pooled.mixer.update(dt)
+            }
+            usedGlb = true
+          }
+        }
+        if (!usedGlb)
+          human(
+            nx,
+            ny,
+            nz,
+            ang,
+            swing,
+            a.shirt,
+            a.type === 3,
+            a.seed > 24,
+            a.gender,
+            a.role,
+            a.skin,
+            a.hair,
+          )
       }
     }
     this.mesh.count = n
